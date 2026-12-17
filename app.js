@@ -133,7 +133,7 @@ function canonical(d) {
 }
 
 let state = loadLocal();
-const ui = { status: 'toread', genre: '', query: '', sort: 'added' };
+const ui = { status: 'toread', genre: '', query: '', sort: 'added', ownedOnly: false };
 
 function commit() {
   state.updatedAt = Date.now();
@@ -188,6 +188,12 @@ function renderChips() {
       type: 'button', class: 'chip', 'aria-pressed': String(ui.status === key),
       onclick: () => { ui.status = key; render(); },
     }, label, h('span', { class: 'n', text: counts[key] || 0 })));
+  const ownedCount = state.books.filter((b) => b.owned).length;
+  chips.push(h('button', {
+    type: 'button', class: 'chip toggle', 'aria-pressed': String(ui.ownedOnly),
+    title: 'Show only books you own a physical copy of',
+    onclick: () => { ui.ownedOnly = !ui.ownedOnly; render(); },
+  }, 'Owned only', h('span', { class: 'n', text: ownedCount })));
   $('#statusChips').replaceChildren(...chips);
 }
 
@@ -213,6 +219,7 @@ function renderGenres() {
 function visibleBooks() {
   const q = ui.query.trim().toLowerCase();
   let list = state.books.filter((b) => (ui.status === 'toread' ? b.status !== 'finished' : b.status === ui.status));
+  if (ui.ownedOnly) list = list.filter((b) => b.owned);
   if (ui.genre) {
     const g = ui.genre.toLowerCase();
     list = list.filter((b) => (b.genres || []).some((x) => x.toLowerCase() === g));
@@ -236,6 +243,13 @@ function statusSelect(book) {
   return sel;
 }
 
+function ownedToggle(book) {
+  const box = h('input', { type: 'checkbox', 'aria-label': `I own a physical copy of ${book.title}` });
+  box.checked = !!book.owned;
+  box.addEventListener('change', () => updateBook(book.id, { owned: box.checked }));
+  return h('label', { class: `own ${book.owned ? 'on' : ''}`, title: 'I own a physical copy' }, box, book.owned ? 'Owned' : 'Own it?');
+}
+
 function entryEl(book) {
   const summary = book.summary
     ? h('p', { class: 'summary', title: 'Show more', text: book.summary })
@@ -251,6 +265,7 @@ function entryEl(book) {
       summary,
       h('div', { class: 'meta' },
         statusSelect(book),
+        ownedToggle(book),
         (book.genres || []).map((g) => h('button', {
           type: 'button', class: 'tag', title: `Show only ${g}`, text: g,
           onclick: () => { ui.genre = g; render(); },
@@ -286,6 +301,7 @@ function openEditor(book, isNew = false) {
   $('#fGenres').value = (book.genres || []).join(', ');
   $('#fCover').value = book.cover || '';
   $('#fStatus').value = book.status || 'someday';
+  $('#fOwned').checked = !!book.owned;
   $('#titleError').hidden = true;
   updateCoverPreview();
   $('#editDialog').showModal();
@@ -322,6 +338,7 @@ function saveEditor(e) {
     genres: parseGenres($('#fGenres').value),
     cover: safeUrl($('#fCover').value.trim()),
     status: $('#fStatus').value,
+    owned: $('#fOwned').checked,
   };
   if (editingId) {
     updateBook(editingId, data);

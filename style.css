@@ -105,6 +105,14 @@ textarea { resize: vertical; line-height: 1.5; }
 .status[data-s="finished"] { background: var(--s-finished-bg); color: var(--s-finished); }
 .tag { border: 1px solid var(--line-strong); background: none; border-radius: 999px; padding: 1px 9px; font-size: 12px; color: var(--muted); cursor: pointer; }
 .tag:hover { color: var(--ink); border-color: var(--muted); }
+.own { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); cursor: pointer;
+  border: 1px solid var(--line-strong); border-radius: 999px; padding: 1px 9px 1px 6px; user-select: none; }
+.own input { width: 13px; height: 13px; margin: 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
+.own.on { border-color: var(--accent); color: var(--accent); }
+.chip.toggle { margin-left: auto; }
+.chip.toggle[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.dialog-body label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--ink); font-size: 14px; cursor: pointer; }
+.dialog-body label.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 .link-btn { background: none; border: 0; color: var(--muted); font-size: 13px; cursor: pointer; padding: 2px 4px; }
 .link-btn:hover { color: var(--ink); text-decoration: underline; }
 .link-btn.danger:hover { color: #b3412f; }
