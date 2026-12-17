@@ -4,6 +4,7 @@ A small reading-journal app for your TBR list. It runs entirely in the browser a
 
 - Type a title and pick the match: the author, page count, a short summary, the cover and genres fill in from Open Library (with Google Books as a backup for summaries). You can edit everything before saving.
 - Mark books as Up next, Reading, Someday or Finished, tick off the ones you own a physical copy of, tag them by genre, then search, filter and sort.
+- Each book shows its average reader rating from Open Library (you can change it), and you can sort by highest rated.
 - **Pick for me** chooses a random book from Up next (or from Someday if Up next is empty).
 - Your list saves in the browser automatically. You can also sync it across devices through a secret GitHub gist.
 - Export and import a JSON backup at any time.

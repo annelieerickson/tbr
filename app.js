@@ -229,6 +229,7 @@ function visibleBooks() {
     added: (a, b) => (b.addedAt || 0) - (a.addedAt || 0),
     title: (a, b) => a.title.localeCompare(b.title),
     author: (a, b) => (a.author || '~').localeCompare(b.author || '~'),
+    rated: (a, b) => (b.rating ?? -1) - (a.rating ?? -1) || (b.ratingCount || 0) - (a.ratingCount || 0),
     short: (a, b) => (Number(a.pages) || 1e9) - (Number(b.pages) || 1e9),
     long: (a, b) => (Number(b.pages) || 0) - (Number(a.pages) || 0),
   };
@@ -241,6 +242,17 @@ function statusSelect(book) {
   sel.value = book.status;
   sel.addEventListener('change', () => updateBook(book.id, { status: sel.value }));
   return sel;
+}
+
+function ratingEl(book) {
+  if (book.rating == null) return null;
+  const value = Number(book.rating).toFixed(1);
+  const title = book.ratingCount
+    ? `Average ${value} out of 5 from ${book.ratingCount.toLocaleString()} reader ratings`
+    : `Rated ${value} out of 5`;
+  return h('span', { class: 'rating', title },
+    h('span', { class: 'star', 'aria-hidden': 'true', text: '★ ' }), value,
+    book.ratingCount ? h('span', { class: 'count', text: `(${formatCount(book.ratingCount)})` }) : null);
 }
 
 function ownedToggle(book) {
@@ -260,7 +272,9 @@ function entryEl(book) {
     h('div', { class: 'entry-body' },
       h('div', { class: 'entry-head' },
         h('h2', { class: 'entry-title', text: book.title }),
-        book.pages ? h('span', { class: 'pages', text: `${Number(book.pages).toLocaleString()} pp` }) : null),
+        h('div', { class: 'head-right' },
+          ratingEl(book),
+          book.pages ? h('span', { class: 'pages', text: `${Number(book.pages).toLocaleString()} pp` }) : null)),
       book.author ? h('p', { class: 'author', text: book.author }) : null,
       summary,
       h('div', { class: 'meta' },
@@ -290,9 +304,12 @@ function renderList() {
 
 // ---------- Editor ----------
 let editingId = null;
+let editingSource = {};
 
 function openEditor(book, isNew = false) {
   editingId = isNew ? null : book.id;
+  editingSource = book;
+  $('#fRating').value = book.rating != null ? Number(book.rating).toFixed(1) : '';
   $('#editHeading').textContent = isNew ? 'Add book' : 'Edit book';
   $('#fTitle').value = book.title || '';
   $('#fAuthor').value = book.author || '';
@@ -330,7 +347,17 @@ function saveEditor(e) {
     return;
   }
   const pages = parseInt($('#fPages').value, 10);
+  const ratingText = $('#fRating').value.trim();
+  let rating = ratingText === '' ? null : Math.round(parseFloat(ratingText) * 10) / 10;
+  if (rating != null && !(rating >= 0 && rating <= 5)) rating = null;
+  const src = editingSource;
+  const sameRating = rating === (src.rating ?? null);
   const data = {
+    rating,
+    // A rating typed by hand has no reader count; an untouched one keeps its source.
+    ratingCount: sameRating ? (src.ratingCount ?? null) : null,
+    // Clearing the rating by hand means "don't look it up again".
+    ratingFetched: sameRating ? !!src.ratingFetched : true,
     title,
     author: $('#fAuthor').value.trim(),
     pages: Number.isFinite(pages) && pages > 0 ? pages : null,
@@ -348,6 +375,7 @@ function saveEditor(e) {
     const now = Date.now();
     state.books.push({ id: uid(), ...data, addedAt: now, updatedAt: now });
     commit();
+    if (data.rating == null && !data.ratingFetched) backfillRatings();
   }
   $('#editDialog').close();
 }
@@ -369,6 +397,7 @@ async function searchGoogle(q) {
       pages: v.pageCount || null,
       year: (v.publishedDate || '').slice(0, 4),
       cover: safeUrl((v.imageLinks && (v.imageLinks.thumbnail || v.imageLinks.smallThumbnail)) || ''),
+      ...ratingFrom(v.averageRating, v.ratingsCount),
       summary: brief(stripHtml(v.description)),
       genres: genres.slice(0, 3),
     };
@@ -376,7 +405,7 @@ async function searchGoogle(q) {
 }
 
 async function searchOpenLibrary(q) {
-  const fields = 'key,title,author_name,number_of_pages_median,cover_i,first_publish_year,subject';
+  const fields = 'key,title,author_name,number_of_pages_median,cover_i,first_publish_year,subject,ratings_average,ratings_count';
   const res = await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=8&fields=${fields}`);
   if (!res.ok) throw new Error('openlibrary ' + res.status);
   const json = await res.json();
@@ -389,7 +418,50 @@ async function searchOpenLibrary(q) {
     summary: '',
     olKey: d.key,
     genres: olGenres(d.subject),
+    ...ratingFrom(d.ratings_average, d.ratings_count),
   })).filter((r) => r.title);
+}
+
+function ratingFrom(avg, count) {
+  return avg && count
+    ? { rating: Math.round(avg * 10) / 10, ratingCount: count, ratingFetched: true }
+    : { rating: null, ratingCount: null, ratingFetched: false };
+}
+
+// Look up the reader rating for one book on Open Library.
+async function fetchRating(book) {
+  const params = new URLSearchParams({ title: book.title, limit: '1', fields: 'ratings_average,ratings_count' });
+  if (book.author) params.set('author', book.author.split(',')[0].trim());
+  const res = await fetch(`https://openlibrary.org/search.json?${params}`);
+  if (!res.ok) throw new Error('openlibrary ' + res.status);
+  const [doc] = (await res.json()).docs || [];
+  return doc ? ratingFrom(doc.ratings_average, doc.ratings_count) : ratingFrom();
+}
+
+// Fill in ratings for books that don't have one yet (each book is only tried once).
+let backfilling = false;
+async function backfillRatings() {
+  if (backfilling) return;
+  backfilling = true;
+  try {
+    const todo = state.books.filter((b) => b.rating == null && !b.ratingFetched);
+    let changed = false;
+    for (const book of todo) {
+      let found;
+      try { found = await fetchRating(book); } catch { break; } // offline or rate-limited: try again next visit
+      const cur = findBook(book.id);
+      if (!cur || cur.rating != null) continue;
+      Object.assign(cur, found, { ratingFetched: true, updatedAt: Date.now() });
+      changed = true;
+    }
+    if (changed) commit();
+  } finally {
+    backfilling = false;
+  }
+}
+
+function formatCount(n) {
+  return n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n);
 }
 
 // Open Library subjects are noisy ("genre:fantasy", "Fiction, general", "nyt:...").
@@ -717,7 +789,8 @@ function init() {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); });
 
   render();
-  if (hasToken()) sync(); else setSync('off');
+  // Sync first so a rating found on another device isn't looked up twice.
+  Promise.resolve(hasToken() ? sync() : setSync('off')).finally(backfillRatings);
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});

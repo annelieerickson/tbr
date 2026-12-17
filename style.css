@@ -141,7 +141,12 @@ dialog::backdrop { background: rgba(30, 24, 18, .45); }
 .hint { font-size: 12px; opacity: .8; }
 .edit-grid { display: flex; gap: 16px; }
 .fields { flex: 1; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.three { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 10px; }
+@media (max-width: 480px) { .three { grid-template-columns: 1fr 1fr; } .three label:last-child { grid-column: 1 / -1; } }
+.head-right { display: flex; gap: 10px; align-items: baseline; white-space: nowrap; }
+.rating { font-size: 13px; color: var(--ink); }
+.rating .star { color: #c99a2e; }
+.rating .count { color: var(--muted); font-size: 12px; margin-left: 2px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .dialog-actions.start { justify-content: flex-start; }
 .help { color: var(--muted); font-size: 14px; margin: 0; }

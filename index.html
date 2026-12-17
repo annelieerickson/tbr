@@ -40,6 +40,7 @@
         <select id="sortSelect" aria-label="Sort">
           <option value="added">Recently added</option>
           <option value="title">Title</option>
+          <option value="rated">Highest rated</option>
           <option value="author">Author</option>
           <option value="short">Shortest first</option>
           <option value="long">Longest first</option>
@@ -60,8 +61,9 @@
           <label>Title<input id="fTitle" required></label>
           <p id="titleError" class="error" hidden>Enter a title.</p>
           <label>Author<input id="fAuthor"></label>
-          <div class="two">
+          <div class="three">
             <label>Pages<input id="fPages" type="number" min="0" step="1" inputmode="numeric"></label>
+            <label>Rating<input id="fRating" type="number" min="0" max="5" step="0.1" inputmode="decimal" placeholder="0–5"></label>
             <label>Status<select id="fStatus"></select></label>
           </div>
           <label class="check"><input id="fOwned" type="checkbox"> I own a physical copy</label>
