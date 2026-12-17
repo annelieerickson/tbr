@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My to-be-read</title>
+  <meta name="theme-color" content="#f6f1e7">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="page">
+    <header class="masthead">
+      <div>
+        <h1>My to-be-read</h1>
+        <p id="stats" class="stats"></p>
+      </div>
+      <div class="head-actions">
+        <button id="pickBtn" class="btn" type="button">Pick for me</button>
+        <button id="syncBtn" class="sync" type="button" title="Sync and backup">
+          <span class="dot" aria-hidden="true"></span><span id="syncLabel">Local only</span>
+        </button>
+      </div>
+    </header>
+
+    <section class="add">
+      <form id="searchForm" class="add-row" autocomplete="off">
+        <input id="searchInput" type="search" placeholder="Add a title…" aria-label="Book title to add">
+        <button class="btn primary" type="submit">Find</button>
+      </form>
+      <div id="results" class="results" hidden></div>
+    </section>
+
+    <section class="controls">
+      <div id="statusChips" class="chips"></div>
+      <div class="control-row">
+        <input id="filterInput" type="search" placeholder="Search your list" aria-label="Search your list">
+        <select id="genreSelect" aria-label="Filter by genre"></select>
+        <select id="sortSelect" aria-label="Sort">
+          <option value="added">Recently added</option>
+          <option value="title">Title</option>
+          <option value="author">Author</option>
+          <option value="short">Shortest first</option>
+          <option value="long">Longest first</option>
+        </select>
+      </div>
+    </section>
+
+    <ol id="list" class="list"></ol>
+    <div id="empty" class="empty" hidden></div>
+  </main>
+
+  <dialog id="editDialog">
+    <form id="editForm" class="dialog-body" novalidate>
+      <h2 id="editHeading">Add book</h2>
+      <div class="edit-grid">
+        <div class="cover-preview" id="coverPreview"></div>
+        <div class="fields">
+          <label>Title<input id="fTitle" required></label>
+          <p id="titleError" class="error" hidden>Enter a title.</p>
+          <label>Author<input id="fAuthor"></label>
+          <div class="two">
+            <label>Pages<input id="fPages" type="number" min="0" step="1" inputmode="numeric"></label>
+            <label>Status<select id="fStatus"></select></label>
+          </div>
+        </div>
+      </div>
+      <label>Summary<textarea id="fSummary" rows="4"></textarea></label>
+      <label><span>Genres <span class="hint">(separate with commas)</span></span><input id="fGenres" placeholder="Fantasy, Mythology"></label>
+      <label>Cover image URL<input id="fCover" type="url" placeholder="https://…"></label>
+      <div class="dialog-actions">
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="submit" class="btn primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="pickDialog">
+    <div class="dialog-body">
+      <p class="eyebrow">Your next read</p>
+      <div id="pickCard"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn" data-close>Close</button>
+        <button type="button" class="btn" id="pickAgainBtn">Pick again</button>
+        <button type="button" class="btn primary" id="startReadingBtn">Start reading</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="settingsDialog">
+    <form id="settingsForm" class="dialog-body" autocomplete="off">
+      <h2>Sync and backup</h2>
+      <p class="help">Your list saves in this browser automatically. To use it on more than one device, connect a GitHub token. Your list is then kept in a secret gist on your GitHub account.</p>
+      <ol class="help steps">
+        <li><a href="https://github.com/settings/tokens/new?scopes=gist&amp;description=TBR%20app" target="_blank" rel="noopener">Create a GitHub token</a> with only the <strong>gist</strong> scope.</li>
+        <li>Paste it here and connect. Do the same on each of your devices.</li>
+      </ol>
+      <label>GitHub token<input id="tokenInput" type="password" autocomplete="off" spellcheck="false"></label>
+      <p id="syncInfo" class="help"></p>
+      <div class="dialog-actions">
+        <button type="button" id="disconnectBtn" class="btn">Disconnect</button>
+        <button type="button" id="syncNowBtn" class="btn">Sync now</button>
+        <button type="submit" class="btn primary">Connect</button>
+      </div>
+      <hr>
+      <h3>Backup</h3>
+      <p class="help">Download a copy of your list, or merge one back in.</p>
+      <div class="dialog-actions start">
+        <button type="button" id="exportBtn" class="btn">Export</button>
+        <label class="btn">Import<input type="file" id="importInput" accept=".json,application/json" hidden></label>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn" data-close>Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>
