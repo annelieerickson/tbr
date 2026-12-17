@@ -1,6 +1,6 @@
 // Network-first for the app's own files, so updates show up right away
 // and the cached copy is used only when offline.
-const CACHE = 'tbr-v1';
+const CACHE = 'tbr-v2';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json', 'icon.svg'];
 
 self.addEventListener('install', (e) => {

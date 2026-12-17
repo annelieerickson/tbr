@@ -11,11 +11,15 @@ const STATUSES = [
   ['someday', 'Someday'],
   ['finished', 'Finished'],
 ];
-const STATUS_LABEL = Object.fromEntries(STATUSES);
-const PAGES_PER_HOUR = 40;
+// Placeholder cover colors from the Mantis & Lemon palette: [background, ink].
+const COVER_COLORS = [
+  ['#4E5838', '#FFD96A'], ['#D3E2CC', '#4E5838'], ['#F6BE3B', '#4E5838'], ['#7D95D6', '#1F2A55'],
+  ['#8A4B1C', '#FFD96A'], ['#C8DCEB', '#3F5AA6'], ['#FFD96A', '#8A4B1C'], ['#4A64A8', '#FFD96A'],
+];
 
 // ---------- Small helpers ----------
 const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => [...document.querySelectorAll(sel)];
 
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -31,6 +35,18 @@ function h(tag, attrs, ...kids) {
     el.append(kid instanceof Node ? kid : String(kid));
   }
   return el;
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function icon(id, size = 16) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('width', size);
+  svg.setAttribute('height', size);
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(SVG_NS, 'use');
+  use.setAttribute('href', '#' + id);
+  svg.append(use);
+  return svg;
 }
 
 function uid() {
@@ -70,26 +86,45 @@ function brief(text) {
   return out && out.length <= 480 ? out : t.slice(0, 400).trim() + '…';
 }
 
-function hashHue(str) {
+function hashOf(str) {
   let x = 0;
   for (const c of str || '?') x = (x * 31 + c.charCodeAt(0)) >>> 0;
-  return x % 360;
+  return x;
 }
 
-function coverEl(book, size = '') {
-  const placeholder = () => h('div', {
-    class: `cover ph ${size}`,
-    style: `background: hsl(${hashHue(book.title)} 32% 42%)`,
-    'aria-hidden': 'true',
-    text: (book.title || '?').trim().charAt(0).toUpperCase(),
-  });
+// Arched cover. Shows the image if there is one, else a colored panel with the title.
+function coverEl(book, size, opts = {}) {
+  const [bg, ink] = COVER_COLORS[hashOf(book.title) % COVER_COLORS.length];
+  const el = h('div', { class: `cover ${size}`, style: `background:${opts.bg || bg};color:${ink}` });
+  const fallback = () => {
+    el.replaceChildren(opts.empty || h('span', { class: 'cover-title', text: book.title || '' }));
+  };
   const src = safeUrl(book.cover);
-  if (!src) return placeholder();
-  const img = h('img', { class: `cover ${size}`, src, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
-  img.addEventListener('error', () => img.replaceWith(placeholder()), { once: true });
-  // Some sources return a tiny blank image instead of an error.
-  img.addEventListener('load', () => { if (img.naturalWidth < 10) img.replaceWith(placeholder()); }, { once: true });
-  return img;
+  if (src) {
+    const img = h('img', { src, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
+    img.addEventListener('error', fallback, { once: true });
+    // Some sources return a tiny blank image instead of an error.
+    img.addEventListener('load', () => { if (img.naturalWidth < 10) fallback(); }, { once: true });
+    el.append(img);
+  } else {
+    fallback();
+  }
+  if (opts.owned) {
+    el.append(h('span', { class: 'owned-badge', title: 'I own a physical copy' }, icon('bookIcon', 15)));
+  }
+  return el;
+}
+
+function starsEl(book, withNumber = true) {
+  if (book.rating == null) return h('span', { class: 'stars muted' });
+  const r = Math.max(0, Math.min(5, Math.round(book.rating)));
+  const value = Number(book.rating).toFixed(1);
+  const label = book.ratingCount
+    ? `${value} out of 5 stars, from ${book.ratingCount.toLocaleString()} reader ratings`
+    : `${value} out of 5 stars`;
+  return h('span', { class: 'stars', role: 'img', 'aria-label': label, title: label },
+    '★'.repeat(r) + '☆'.repeat(5 - r),
+    withNumber ? h('span', { class: 'val', 'aria-hidden': 'true', text: value }) : null);
 }
 
 // ---------- Data ----------
@@ -161,59 +196,48 @@ function removeBook(book) {
 // ---------- Rendering ----------
 function render() {
   renderStats();
-  renderChips();
-  renderGenres();
+  renderTabs();
+  renderActiveFilter();
   renderList();
 }
 
 function renderStats() {
   const toRead = state.books.filter((b) => b.status !== 'finished');
   const pages = toRead.reduce((sum, b) => sum + (Number(b.pages) || 0), 0);
-  let text = `${toRead.length} ${toRead.length === 1 ? 'book' : 'books'} to read`;
-  if (pages) {
-    const hours = Math.max(1, Math.round(pages / PAGES_PER_HOUR));
-    text += ` · ${pages.toLocaleString()} pages · about ${hours.toLocaleString()} ${hours === 1 ? 'hour' : 'hours'}`;
-  }
-  $('#stats').textContent = text;
+  $('#statBooks').textContent = toRead.length.toLocaleString();
+  $('#statPages').textContent = pages.toLocaleString();
+  $('#statShelf').textContent = state.books.filter((b) => b.owned).length.toLocaleString();
 }
 
-function renderChips() {
+function renderTabs() {
   const counts = { toread: 0 };
   for (const b of state.books) {
     counts[b.status] = (counts[b.status] || 0) + 1;
     if (b.status !== 'finished') counts.toread++;
   }
-  const chips = [['toread', 'To read'], ...STATUSES].map(([key, label]) =>
+  const tabs = [['toread', 'To read'], ...STATUSES].map(([key, label]) =>
     h('button', {
-      type: 'button', class: 'chip', 'aria-pressed': String(ui.status === key),
+      type: 'button', class: 'tab', 'aria-pressed': String(ui.status === key),
       onclick: () => { ui.status = key; render(); },
     }, label, h('span', { class: 'n', text: counts[key] || 0 })));
-  const ownedCount = state.books.filter((b) => b.owned).length;
-  chips.push(h('button', {
-    type: 'button', class: 'chip toggle', 'aria-pressed': String(ui.ownedOnly),
-    title: 'Show only books you own a physical copy of',
-    onclick: () => { ui.ownedOnly = !ui.ownedOnly; render(); },
-  }, 'Owned only', h('span', { class: 'n', text: ownedCount })));
-  $('#statusChips').replaceChildren(...chips);
+  $('#statusTabs').replaceChildren(...tabs);
+
+  const owned = $('#ownedToggle');
+  owned.setAttribute('aria-pressed', String(ui.ownedOnly));
+  owned.title = 'Show only books on my shelf (I own a physical copy)';
+  owned.replaceChildren(icon('bookIcon', 14), h('span', { class: 'label', text: 'On my shelf' }),
+    h('span', { text: state.books.filter((b) => b.owned).length }));
 }
 
-function allGenres() {
-  const map = new Map();
-  for (const b of state.books) for (const g of b.genres || []) {
-    const key = g.toLowerCase();
-    if (!map.has(key)) map.set(key, g);
-  }
-  return [...map.values()].sort((a, b) => a.localeCompare(b));
-}
-
-function renderGenres() {
-  const genres = allGenres();
-  if (ui.genre && !genres.some((g) => g.toLowerCase() === ui.genre.toLowerCase())) genres.unshift(ui.genre);
-  const sel = $('#genreSelect');
-  sel.replaceChildren(
-    h('option', { value: '', text: 'All genres' }),
-    ...genres.map((g) => h('option', { value: g, text: g })));
-  sel.value = ui.genre;
+function renderActiveFilter() {
+  const box = $('#activeFilter');
+  box.hidden = !ui.genre;
+  if (!ui.genre) return;
+  box.replaceChildren('Showing',
+    h('button', {
+      type: 'button', class: 'pill clear-chip', 'aria-label': `Stop filtering by ${ui.genre}`,
+      onclick: () => { ui.genre = ''; render(); },
+    }, ui.genre, h('span', { 'aria-hidden': 'true', text: '×' })));
 }
 
 function visibleBooks() {
@@ -237,109 +261,158 @@ function visibleBooks() {
 }
 
 function statusSelect(book) {
-  const sel = h('select', { class: 'status', 'data-s': book.status, 'aria-label': `Status of ${book.title}` },
+  const sel = h('select', { class: 'pill status', 'data-s': book.status, 'aria-label': `Status of ${book.title}` },
     ...STATUSES.map(([v, label]) => h('option', { value: v, text: label })));
   sel.value = book.status;
   sel.addEventListener('change', () => updateBook(book.id, { status: sel.value }));
   return sel;
 }
 
-function ratingEl(book) {
-  if (book.rating == null) return null;
-  const value = Number(book.rating).toFixed(1);
-  const title = book.ratingCount
-    ? `Average ${value} out of 5 from ${book.ratingCount.toLocaleString()} reader ratings`
-    : `Rated ${value} out of 5`;
-  return h('span', { class: 'rating', title },
-    h('span', { class: 'star', 'aria-hidden': 'true', text: '★ ' }), value,
-    book.ratingCount ? h('span', { class: 'count', text: `(${formatCount(book.ratingCount)})` }) : null);
+function ownedButton(book) {
+  return h('button', {
+    type: 'button', class: 'pill own', 'aria-pressed': String(!!book.owned),
+    'aria-label': `I own a physical copy of ${book.title}`,
+    text: book.owned ? 'On my shelf' : 'Own it?',
+    onclick: () => updateBook(book.id, { owned: !book.owned }),
+  });
 }
 
-function ownedToggle(book) {
-  const box = h('input', { type: 'checkbox', 'aria-label': `I own a physical copy of ${book.title}` });
-  box.checked = !!book.owned;
-  box.addEventListener('change', () => updateBook(book.id, { owned: box.checked }));
-  return h('label', { class: `own ${book.owned ? 'on' : ''}`, title: 'I own a physical copy' }, box, book.owned ? 'Owned' : 'Own it?');
+function genreButtons(book) {
+  return (book.genres || []).map((g) => h('button', {
+    type: 'button', class: 'pill genre', title: `Show only ${g}`, text: g,
+    onclick: () => { ui.genre = g; render(); window.scrollTo({ top: $('.tabs').offsetTop - 12, behavior: 'smooth' }); },
+  }));
 }
 
-function entryEl(book) {
-  const summary = book.summary
-    ? h('p', { class: 'summary', title: 'Show more', text: book.summary })
-    : null;
+function cardEl(book) {
+  const summary = book.summary ? h('p', { class: 'card-summary', title: 'Show more', text: book.summary }) : null;
   if (summary) summary.addEventListener('click', () => summary.classList.toggle('open'));
-  return h('li', { class: `entry ${book.status === 'finished' ? 'finished' : ''}` },
-    coverEl(book),
-    h('div', { class: 'entry-body' },
-      h('div', { class: 'entry-head' },
-        h('h2', { class: 'entry-title', text: book.title }),
-        h('div', { class: 'head-right' },
-          ratingEl(book),
-          book.pages ? h('span', { class: 'pages', text: `${Number(book.pages).toLocaleString()} pp` }) : null)),
-      book.author ? h('p', { class: 'author', text: book.author }) : null,
-      summary,
-      h('div', { class: 'meta' },
-        statusSelect(book),
-        ownedToggle(book),
-        (book.genres || []).map((g) => h('button', {
-          type: 'button', class: 'tag', title: `Show only ${g}`, text: g,
-          onclick: () => { ui.genre = g; render(); },
-        })),
-        h('span', { class: 'spacer' }),
-        h('button', { type: 'button', class: 'link-btn', text: 'Edit', onclick: () => openEditor(book) }),
-        h('button', { type: 'button', class: 'link-btn danger', text: 'Remove', onclick: () => removeBook(book) }))));
+  const narrow = window.matchMedia('(max-width: 639px)').matches;
+  return h('li', { class: `card ${book.status === 'finished' ? 'finished' : ''}` },
+    h('div', { class: 'card-cover' }, coverEl(book, narrow ? 'row-size' : 'card-size', { owned: book.owned })),
+    h('div', { class: 'card-text' },
+      h('h2', { class: 'card-title', text: book.title }),
+      book.author ? h('p', { class: 'card-author', text: book.author }) : null),
+    h('div', { class: 'card-meta' },
+      h('span', { text: book.pages ? `${Number(book.pages).toLocaleString()} pages` : '' }),
+      starsEl(book)),
+    summary,
+    h('div', { class: 'card-tags' }, statusSelect(book), ownedButton(book), genreButtons(book)),
+    h('div', { class: 'card-actions' },
+      h('button', { type: 'button', class: 'link', text: 'Edit', 'aria-label': `Edit ${book.title}`, onclick: () => openEditor(book) }),
+      h('button', { type: 'button', class: 'link danger', text: 'Remove', 'aria-label': `Remove ${book.title}`, onclick: () => removeBook(book) })));
 }
 
 function renderList() {
   const books = visibleBooks();
-  $('#list').replaceChildren(...books.map(entryEl));
+  $('#list').replaceChildren(...books.map(cardEl));
   const empty = $('#empty');
   empty.hidden = books.length > 0;
   if (books.length) return;
   if (!state.books.length) {
-    empty.replaceChildren(h('p', { text: 'Your list is empty.' }), h('p', { text: 'Type a title above to add your first book.' }));
+    empty.replaceChildren(
+      h('p', { class: 'fell', text: 'Your shelf is waiting.' }),
+      h('p', { text: 'Add your first book to start your list.' }),
+      h('p', {}, h('button', { type: 'button', class: 'btn ribbon', onclick: () => openEditor({}, true) }, icon('plusIcon'), 'Add a book')));
   } else {
-    empty.replaceChildren(h('p', { text: 'No books match these filters.' }));
+    empty.replaceChildren(h('p', { class: 'fell', text: 'Nothing here.' }), h('p', { text: 'No books match these filters.' }));
   }
 }
+
+// Re-render when crossing the phone breakpoint so covers switch size.
+window.matchMedia('(max-width: 639px)').addEventListener('change', renderList);
 
 // ---------- Editor ----------
 let editingId = null;
 let editingSource = {};
+let editRating = null;
+let editStatus = 'someday';
+let editGenres = [];
 
 function openEditor(book, isNew = false) {
   editingId = isNew ? null : book.id;
+  $('#editEyebrow').textContent = isNew ? 'New on the shelf' : 'On the shelf';
+  $('#editHeading').textContent = isNew ? 'Add a book' : 'Edit book';
+  $('#lookup').hidden = !isNew;
+  $('#lookupInput').value = '';
+  closeResults();
+  fillEditor(book, { status: book.status || 'someday', owned: !!book.owned });
+  $('#editDialog').showModal();
+  (isNew ? $('#lookupInput') : $('#fTitle')).focus();
+}
+
+// Put a book's details into the form. Status and owned are kept as passed in.
+function fillEditor(book, keep) {
   editingSource = book;
-  $('#fRating').value = book.rating != null ? Number(book.rating).toFixed(1) : '';
-  $('#editHeading').textContent = isNew ? 'Add book' : 'Edit book';
   $('#fTitle').value = book.title || '';
   $('#fAuthor').value = book.author || '';
   $('#fPages').value = book.pages || '';
   $('#fSummary').value = book.summary || '';
-  $('#fGenres').value = (book.genres || []).join(', ');
   $('#fCover').value = book.cover || '';
-  $('#fStatus').value = book.status || 'someday';
-  $('#fOwned').checked = !!book.owned;
+  $('#fOwned').checked = keep.owned;
   $('#titleError').hidden = true;
+  editRating = book.rating ?? null;
+  editStatus = keep.status;
+  editGenres = [...(book.genres || [])];
+  $('#genreInput').value = '';
+  renderStarInput();
+  renderStatusSeg();
+  renderGenreChips();
   updateCoverPreview();
-  $('#editDialog').showModal();
 }
 
 function updateCoverPreview() {
-  $('#coverPreview').replaceChildren(coverEl({ title: $('#fTitle').value || '?', cover: $('#fCover').value }, 'lg'));
+  const title = $('#fTitle').value.trim();
+  const empty = h('div', { class: 'cover-empty' }, icon('bookIcon', 40),
+    h('span', { class: 'fell', text: title || 'Cover preview' }),
+    h('small', { text: 'Paste a cover image URL to see it here' }));
+  $('#coverPreview').replaceChildren(coverEl({ title, cover: $('#fCover').value }, 'preview', { empty, bg: '#D3E2CC' }));
 }
 
-function parseGenres(text) {
-  const seen = new Set();
-  return text.split(',').map((g) => g.trim()).filter((g) => {
-    const k = g.toLowerCase();
-    if (!g || seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
+function renderStarInput() {
+  const n = editRating == null ? 0 : Math.round(editRating);
+  $('#ratingStars').replaceChildren(...[1, 2, 3, 4, 5].map((i) => h('button', {
+    type: 'button', class: i <= n ? 'on' : '', 'aria-pressed': String(i === n),
+    'aria-label': `${i} ${i === 1 ? 'star' : 'stars'}`, text: i <= n ? '★' : '☆',
+    onclick: () => { editRating = (n === i && Number.isInteger(editRating)) ? null : i; renderStarInput(); },
+  })));
+  const src = editingSource;
+  let note = 'Not rated';
+  if (editRating != null) {
+    note = editRating === src.rating && src.ratingCount
+      ? `${Number(editRating).toFixed(1)} from ${src.ratingCount.toLocaleString()} readers`
+      : `${Number(editRating).toFixed(1)} · your rating`;
+  }
+  $('#ratingNote').textContent = note;
+}
+
+function renderStatusSeg() {
+  $('#statusSeg').replaceChildren(...STATUSES.map(([v, label]) => h('button', {
+    type: 'button', 'data-s': v, 'aria-pressed': String(editStatus === v), text: label,
+    onclick: () => { editStatus = v; renderStatusSeg(); },
+  })));
+}
+
+function renderGenreChips() {
+  const input = $('#genreInput');
+  const chips = editGenres.map((g, i) => h('span', { class: 'chip' }, g,
+    h('button', { type: 'button', 'aria-label': `Remove ${g}`, text: '×',
+      onclick: () => { editGenres.splice(i, 1); renderGenreChips(); input.focus(); } })));
+  $('#genreBox').replaceChildren(...chips, input);
+}
+
+function addGenres(text) {
+  for (const raw of text.split(',')) {
+    const g = raw.trim();
+    if (g && !editGenres.some((x) => x.toLowerCase() === g.toLowerCase())) editGenres.push(g);
+  }
+  renderGenreChips();
 }
 
 function saveEditor(e) {
   e.preventDefault();
+  const pending = $('#genreInput').value;
+  if (pending.trim()) { addGenres(pending); $('#genreInput').value = ''; }
   const title = $('#fTitle').value.trim();
   if (!title) {
     $('#titleError').hidden = false;
@@ -347,25 +420,23 @@ function saveEditor(e) {
     return;
   }
   const pages = parseInt($('#fPages').value, 10);
-  const ratingText = $('#fRating').value.trim();
-  let rating = ratingText === '' ? null : Math.round(parseFloat(ratingText) * 10) / 10;
-  if (rating != null && !(rating >= 0 && rating <= 5)) rating = null;
+  const rating = editRating;
   const src = editingSource;
   const sameRating = rating === (src.rating ?? null);
   const data = {
-    rating,
-    // A rating typed by hand has no reader count; an untouched one keeps its source.
-    ratingCount: sameRating ? (src.ratingCount ?? null) : null,
-    // Clearing the rating by hand means "don't look it up again".
-    ratingFetched: sameRating ? !!src.ratingFetched : true,
     title,
     author: $('#fAuthor').value.trim(),
     pages: Number.isFinite(pages) && pages > 0 ? pages : null,
     summary: $('#fSummary').value.trim(),
-    genres: parseGenres($('#fGenres').value),
+    genres: [...editGenres],
     cover: safeUrl($('#fCover').value.trim()),
-    status: $('#fStatus').value,
+    status: editStatus,
     owned: $('#fOwned').checked,
+    rating,
+    // A rating chosen by hand has no reader count; an untouched one keeps its source.
+    ratingCount: sameRating ? (src.ratingCount ?? null) : null,
+    // Clearing the rating by hand means "don't look it up again".
+    ratingFetched: sameRating ? !!src.ratingFetched : true,
   };
   if (editingId) {
     updateBook(editingId, data);
@@ -460,10 +531,6 @@ async function backfillRatings() {
   }
 }
 
-function formatCount(n) {
-  return n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n);
-}
-
 // Open Library subjects are noisy ("genre:fantasy", "Fiction, general", "nyt:...").
 function olGenres(subjects) {
   const out = [];
@@ -502,9 +569,11 @@ async function googleSummary(title, author) {
 
 let searchSeq = 0;
 
-async function runSearch(q) {
+async function runLookup() {
+  const q = $('#lookupInput').value.trim();
+  if (!q) { $('#lookupInput').focus(); return; }
   const seq = ++searchSeq;
-  const box = $('#results');
+  const box = $('#lookupResults');
   box.hidden = false;
   box.replaceChildren(h('p', { class: 'note', text: 'Searching…' }));
   let results = [];
@@ -517,8 +586,8 @@ async function runSearch(q) {
   if (seq !== searchSeq) return;
 
   const manual = h('button', {
-    type: 'button', class: 'result manual', text: `Enter "${q}" manually`,
-    onclick: () => { closeResults(); $('#searchInput').value = ''; openEditor({ title: q, status: 'someday' }, true); },
+    type: 'button', class: 'result manual', text: `Fill it in myself`,
+    onclick: () => { closeResults(); if (!$('#fTitle').value.trim()) $('#fTitle').value = q; updateCoverPreview(); $('#fAuthor').focus(); },
   });
   const rows = results.map((r) => h('button', { type: 'button', class: 'result', onclick: () => chooseResult(r) },
     coverEl(r, 'sm'),
@@ -526,31 +595,37 @@ async function runSearch(q) {
       h('div', { class: 'r-title', text: r.title }),
       h('div', { class: 'r-meta', text: [r.author, r.year, r.pages ? `${r.pages} pp` : ''].filter(Boolean).join(' · ') }))));
   const note = failed
-    ? h('p', { class: 'note', text: "Couldn't reach the book databases. You can still add it by hand." })
+    ? h('p', { class: 'note', text: "Couldn't reach the book databases. You can still fill it in yourself." })
     : !results.length ? h('p', { class: 'note', text: 'No matches found.' }) : null;
   box.replaceChildren(...[note, ...rows, manual].filter(Boolean));
 }
 
 async function chooseResult(r) {
   closeResults();
-  $('#searchInput').value = '';
-  let summary = r.summary;
-  if (!summary && r.olKey) {
-    try {
-      const res = await fetch(`https://openlibrary.org${r.olKey}.json`);
-      if (res.ok) summary = cleanOpenLibraryDescription((await res.json()).description);
-    } catch { /* try Google next */ }
+  $('#lookupInput').value = '';
+  const keep = { status: editStatus, owned: $('#fOwned').checked };
+  fillEditor(r, keep);
+  if (!r.summary) {
+    $('#fSummary').placeholder = 'Looking for a summary…';
+    let summary = '';
+    if (r.olKey) {
+      try {
+        const res = await fetch(`https://openlibrary.org${r.olKey}.json`);
+        if (res.ok) summary = cleanOpenLibraryDescription((await res.json()).description);
+      } catch { /* try Google next */ }
+    }
+    if (!summary) {
+      try { summary = await googleSummary(r.title, r.author); } catch { /* leave blank */ }
+    }
+    $('#fSummary').placeholder = '';
+    if (editingSource === r && !$('#fSummary').value) $('#fSummary').value = summary;
   }
-  if (!summary) {
-    try { summary = await googleSummary(r.title, r.author); } catch { /* leave blank */ }
-  }
-  openEditor({ ...r, summary, status: 'someday' }, true);
 }
 
 function closeResults() {
   searchSeq++;
-  $('#results').hidden = true;
-  $('#results').replaceChildren();
+  $('#lookupResults').hidden = true;
+  $('#lookupResults').replaceChildren();
 }
 
 // ---------- Pick for me ----------
@@ -562,17 +637,20 @@ function pickBook() {
   const card = $('#pickCard');
   if (!pool.length) {
     pickedId = null;
-    card.replaceChildren(h('p', { class: 'help', text: 'Add some books marked Up next or Someday, and this will choose one for you.' }));
+    card.replaceChildren(h('div', { class: 'pick-empty', text: 'Mark some books Up next or Someday, and this will choose one for you.' }));
   } else {
     const choices = pool.length > 1 ? pool.filter((b) => b.id !== pickedId) : pool;
     const book = choices[Math.floor(Math.random() * choices.length)];
     pickedId = book.id;
-    card.replaceChildren(h('div', { class: 'pick' },
-      coverEl(book, 'lg'),
-      h('div', {},
-        h('h2', { text: book.title }),
-        book.author ? h('p', { class: 'author', text: book.author }) : null,
-        book.summary ? h('p', { class: 'summary open', text: book.summary }) : null)));
+    card.replaceChildren(
+      h('div', { class: 'pick-oval' }, coverEl(book, 'pick')),
+      h('div', { class: 'pick-info' },
+        h('div', { class: 'row' }, h('h3', { text: book.title }), starsEl(book, false)),
+        h('p', { class: 'by', text: [book.author, book.pages ? `${Number(book.pages).toLocaleString()} pages` : ''].filter(Boolean).join(' · ') }),
+        book.summary ? h('p', { class: 'sum', text: book.summary }) : null,
+        h('div', { class: 'tags' },
+          (book.genres || []).map((g) => h('span', { class: 'pill genre', text: g })),
+          book.owned ? h('span', { class: 'pill shelf-pill', text: 'On my shelf' }) : null)));
   }
   $('#pickAgainBtn').hidden = pool.length < 2;
   $('#startReadingBtn').hidden = !pickedId;
@@ -582,28 +660,37 @@ function pickBook() {
 
 // ---------- GitHub Gist sync ----------
 const hasToken = () => !!localStorage.getItem(LS_TOKEN);
+let syncState = 'off';
+let syncDetail = '';
 
 function setSync(status, detail = '') {
+  syncState = status;
+  syncDetail = detail;
+  const labels = { off: 'Local only', syncing: 'Syncing…', ok: 'Synced', error: 'Sync error' };
   const btn = $('#syncBtn');
   btn.dataset.state = status;
-  const labels = { off: 'Local only', syncing: 'Syncing…', ok: 'Synced', error: 'Sync error' };
-  $('#syncLabel').textContent = labels[status];
+  btn.querySelector('.sync-label').textContent = labels[status];
   btn.title = detail || 'Sync and backup';
-  renderSyncInfo(detail);
+  $('.status-box').dataset.state = status;
+  $('#footNote').textContent = status === 'off' ? 'Saved in this browser automatically.'
+    : status === 'error' ? 'Saved in this browser. The last sync failed.'
+    : 'Saved in this browser and synced with GitHub.';
+  renderSyncInfo();
 }
 
-function renderSyncInfo(detail) {
+function renderSyncInfo() {
   const info = $('#syncInfo');
   const gistId = localStorage.getItem(LS_GIST);
   if (!hasToken()) {
-    info.replaceChildren('Not connected. Your list is saved only in this browser.');
-  } else if ($('#syncBtn').dataset.state === 'error') {
-    info.replaceChildren(detail || 'The last sync failed.');
-  } else if (gistId) {
-    info.replaceChildren('Connected. Your list is stored in ',
-      h('a', { href: `https://gist.github.com/${encodeURIComponent(gistId)}`, target: '_blank', rel: 'noopener', text: 'this secret gist' }), '.');
+    info.replaceChildren(h('b', { text: 'Local only.' }), ' Your list saves in this browser automatically.');
+  } else if (syncState === 'error') {
+    info.replaceChildren(h('b', { text: 'Sync error.' }), ' ', syncDetail || 'The last sync failed.');
+  } else if (syncState === 'syncing') {
+    info.replaceChildren(h('b', { text: 'Syncing…' }));
   } else {
-    info.replaceChildren('Connected.');
+    info.replaceChildren(h('b', { text: 'Connected.' }), ' Your list is kept in ',
+      gistId ? h('a', { href: `https://gist.github.com/${encodeURIComponent(gistId)}`, target: '_blank', rel: 'noopener', text: 'a secret gist' }) : 'a secret gist',
+      syncDetail ? `. ${syncDetail}.` : '.');
   }
   $('#tokenInput').placeholder = hasToken() ? 'Connected. Paste a new token to replace it.' : 'ghp_…';
 }
@@ -621,7 +708,7 @@ async function gh(path, opts = {}) {
   });
   if (!res.ok) {
     const msg = res.status === 401 ? 'GitHub rejected the token. Check it in sync settings.'
-      : res.status === 403 || res.status === 404 && path === '/gists' ? 'The token needs the gist scope.'
+      : (res.status === 403 || (res.status === 404 && path === '/gists')) ? 'The token needs the gist scope.'
       : `GitHub returned an error (${res.status}). Try again later.`;
     const err = new Error(msg);
     err.status = res.status;
@@ -694,7 +781,7 @@ async function sync() {
       saveLocal();
       render();
       if (canonical(state) !== canonical(remote)) await pushRemote(id, state);
-      setSync('ok', `Last synced ${new Date().toLocaleTimeString()}`);
+      setSync('ok', `Last synced ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`);
     } catch (err) {
       if (err.status === 404) localStorage.removeItem(LS_GIST);
       setSync('error', err.message || "Couldn't reach GitHub.");
@@ -730,36 +817,57 @@ async function importData(file) {
 
 // ---------- Wire up ----------
 function init() {
-  $('#fStatus').replaceChildren(...STATUSES.map(([v, label]) => h('option', { value: v, text: label })));
-
-  $('#searchForm').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const q = $('#searchInput').value.trim();
-    if (q) runSearch(q); else $('#searchInput').focus();
-  });
-  $('#searchInput').addEventListener('input', () => { if (!$('#searchInput').value.trim()) closeResults(); });
-  document.addEventListener('click', (e) => { if (!e.target.closest('.add')) closeResults(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#results').hidden) closeResults(); });
+  const actions = {
+    pick: pickBook,
+    add: () => openEditor({}, true),
+    sync: () => { renderSyncInfo(); $('#settingsDialog').showModal(); },
+    export: exportData,
+    import: () => $('#importInput').click(),
+  };
+  $$('[data-action]').forEach((btn) => btn.addEventListener('click', () => actions[btn.dataset.action]()));
+  $('#syncBtn').addEventListener('click', actions.sync);
 
   $('#filterInput').addEventListener('input', (e) => { ui.query = e.target.value; renderList(); });
-  $('#genreSelect').addEventListener('change', (e) => { ui.genre = e.target.value; render(); });
   $('#sortSelect').addEventListener('change', (e) => { ui.sort = e.target.value; renderList(); });
+  $('#ownedToggle').addEventListener('click', () => { ui.ownedOnly = !ui.ownedOnly; render(); });
 
+  // Editor
   $('#editForm').addEventListener('submit', saveEditor);
   $('#fCover').addEventListener('input', updateCoverPreview);
   $('#fTitle').addEventListener('input', () => { $('#titleError').hidden = true; updateCoverPreview(); });
+  $('#lookupBtn').addEventListener('click', runLookup);
+  $('#lookupInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runLookup(); } });
+  $('#lookupInput').addEventListener('input', () => { if (!$('#lookupInput').value.trim()) closeResults(); });
+  const genreInput = $('#genreInput');
+  genreInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ',') {
+      e.preventDefault();
+      addGenres(genreInput.value);
+      genreInput.value = '';
+      genreInput.focus();
+    } else if (e.key === 'Backspace' && !genreInput.value && editGenres.length) {
+      editGenres.pop();
+      renderGenreChips();
+      genreInput.focus();
+    }
+  });
+  genreInput.addEventListener('blur', () => {
+    if (genreInput.value.trim()) { addGenres(genreInput.value); genreInput.value = ''; }
+  });
+  $('#genreBox').addEventListener('click', (e) => { if (e.target.id === 'genreBox') genreInput.focus(); });
 
-  document.querySelectorAll('[data-close]').forEach((btn) =>
-    btn.addEventListener('click', () => btn.closest('dialog').close()));
+  $$('[data-close]').forEach((btn) => btn.addEventListener('click', () => btn.closest('dialog').close()));
+  // Close a dialog by clicking the dimmed backdrop.
+  $$('dialog').forEach((dlg) => dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); }));
 
-  $('#pickBtn').addEventListener('click', pickBook);
+  // Pick for me
   $('#pickAgainBtn').addEventListener('click', pickBook);
   $('#startReadingBtn').addEventListener('click', () => {
     if (pickedId) updateBook(pickedId, { status: 'reading' });
     $('#pickDialog').close();
   });
 
-  $('#syncBtn').addEventListener('click', () => { renderSyncInfo(); $('#settingsDialog').showModal(); });
+  // Sync and backup
   $('#settingsForm').addEventListener('submit', (e) => {
     e.preventDefault();
     const token = $('#tokenInput').value.trim();
@@ -777,7 +885,6 @@ function init() {
     localStorage.removeItem(LS_GIST);
     setSync('off');
   });
-  $('#exportBtn').addEventListener('click', exportData);
   $('#importInput').addEventListener('change', (e) => {
     const file = e.target.files[0];
     if (file) importData(file);
